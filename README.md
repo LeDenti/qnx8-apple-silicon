@@ -17,10 +17,12 @@ machine, and without the macOS Software Center:
 2. QNX SDP 8.0 installed in it with the **command-line** QNX Software Center;
 3. a **QNX 8.0 target running on the Mac in QEMU**;
 4. a small program that uses **QNX native message passing**, compiled on the Mac, copied to the
-   target and run there.
+   target and run there;
+5. the same exchange between **two separate processes** that find each other by name.
 
 **What you'll learn:** the host-tools workaround, the headless Software Center, `qcc` targets, booting
-the QNX Quick Start image, and send-receive-reply between two threads.
+the QNX Quick Start image, send-receive-reply between two threads, then between two processes
+with `name_attach` and `name_open`.
 **What you'll need:** an Apple Silicon Mac with 16 GB of memory, Homebrew, a free myQNX account.
 
 At the end, the target prints:
@@ -226,7 +228,67 @@ local, disposable target only.
 
 ![scp and ssh to the QNX target: the message-passing program prints its replies, sudo gives root](images/04-run.png)
 
-## 7. Going further: CMake and real projects
+## 7. Two processes: find a server by name
+
+In step 4, client and server were two threads of one process, so the client could use the channel
+ID directly. Real QNX systems are made of separate processes: a driver, a service, an application.
+A client in another process needs a way to **find** the server. The simplest is the name service:
+
+* the server calls **`name_attach()`**, which creates its channel and publishes a name under
+  `/dev/name/local/`;
+* the client calls **`name_open()`** with the same name and gets a connection to that channel;
+* after that it is the same send-receive-reply as before, across process boundaries.
+
+The three files are in [`files/two_proc/`](files/two_proc/):
+[`msg_proto.h`](files/two_proc/msg_proto.h) (the message layout both sides share),
+[`msg_server.c`](files/two_proc/msg_server.c) and [`msg_client.c`](files/two_proc/msg_client.c).
+
+```c
+/* server */
+name_attach_t *att = name_attach(NULL, "tuto_hello", 0);
+int rcvid = MsgReceive(att->chid, &msg, sizeof msg, &info);   /* info.pid = the client's pid */
+MsgReply(rcvid, EOK, &rep, sizeof rep);
+
+/* client, in another process */
+int coid = name_open("tuto_hello", 0);
+MsgSend(coid, &msg, sizeof msg, &rep, sizeof rep);
+```
+
+Three details the one-process example did not need:
+
+* **Every message starts with a 16-bit type.** Types from `_IO_BASE` to `_IO_MAX` belong to the
+  POSIX I/O protocol (open, read, write…). Our type is `_IO_MAX + 1`, outside that range.
+* **`name_open()` itself sends a message**, of type `_IO_CONNECT`. The server must answer it with
+  `MsgReply(rcvid, EOK, NULL, 0)` or the client's `name_open()` never returns.
+* **A pulse arrives when a client goes away** (`_PULSE_CODE_DISCONNECT`). The server calls
+  `ConnectDetach()` on it to free the connection. Pulses have `rcvid == 0` and need no reply.
+
+In the build container, compile both programs (`cp` them to `~/qnxwork` first):
+
+```bash
+cd ~/qnxwork
+qcc -Vgcc_ntox86_64 -Wall -Wextra -O2 -o msg_server msg_server.c
+qcc -Vgcc_ntox86_64 -Wall -Wextra -O2 -o msg_client msg_client.c
+```
+
+Copy them to the target with `scp -P 2222 msg_server msg_client qnxuser@127.0.0.1:/tmp/`, open a
+shell with `ssh -p 2222 qnxuser@127.0.0.1`, then on QNX:
+
+```bash
+cd /tmp
+./msg_server &                       # the server, in the background
+ls /dev/name/local                   # its name is published: tuto_hello
+./msg_client 'hello from process B'  # a second process sends, blocks, gets the reply
+./msg_client stop                    # a third one asks the server to stop
+```
+
+![Server and client as separate processes on QNX 8.0: the client finds the server by name, sends, and gets the reply](images/05-two-proc.png)
+
+*You should see* three different pids: the server's, and one for each client run. No root is needed
+for `name_attach()` in the local namespace. If the server is not running, the client prints
+`name_open (is msg_server running?): No such file or directory`.
+
+## 8. Going further: CMake and real projects
 
 [`files/qnx-x86_64.cmake`](files/qnx-x86_64.cmake) is a CMake toolchain file for the same compiler:
 
@@ -259,6 +321,7 @@ real-time processes: [antiTOUT for QNX](https://github.com/LeDenti/antitout-qnx)
 | `images/qemu/qemu/output` missing | the Quick Start archives are not unpacked | `sh unpack_qemu_image.sh` in `~/qnx800/images/qemu` |
 | `ssh` says the host identification changed | fresh guest after `-snapshot` | `ssh-keygen -R '[127.0.0.1]:2222'` |
 | `/dev/screen check failed` during boot | no graphics device with `-display none` | harmless: the shell and SSH do not need it |
+| client prints `name_open … No such file or directory` | the server is not running | start `./msg_server &` first |
 | `Connection refused` on port 2222 | QEMU is listening, sshd in the guest is not up yet | wait a few seconds, retry |
 | your SSH key or files disappeared | `-snapshot` | copy them again after each boot, or drop `-snapshot` on a copy of the image |
 | deadline alarms in your real-time code under QEMU | full software emulation stalls the guest | test timing on hardware |
@@ -272,6 +335,8 @@ real-time processes: [antiTOUT for QNX](https://github.com/LeDenti/antitout-qnx)
 * The QNX 8.0 Quick Start image runs on the Mac in QEMU.
 * Send-receive-reply is a few calls: `ChannelCreate`, `ConnectAttach`, `MsgSend`, `MsgReceive`,
   `MsgReply`.
+* Between processes, `name_attach` and `name_open` let a client find a server by name; the server
+  also answers `_IO_CONNECT` and cleans up on `_PULSE_CODE_DISCONNECT`.
 
 *Written during the QNX Global Hackathon 2026 by matter-x- (GitHub: LeDenti), with an AI coding
 assistant (Claude Code). Licence: MIT for the code in `files/`, CC BY 4.0 for this text.*
