@@ -37,7 +37,9 @@ here) and 20 minutes of commands.
 2.4 GB of archives that unpack to a 47 GB disk file (`disk-qemu`). Add a few GB for the container.
 **Memory:** 16 GB is enough if you run the build container and QEMU one after the other.
 
-The files used below are in [`files/`](files/).
+The files used below are in [`files/`](files/). The terminal images are the real output of the
+test run of 7 December 2026; only the user name and the work-folder path were changed to match the
+commands in the text.
 
 ---
 
@@ -88,6 +90,8 @@ docker exec -it qnx-build bash        # a shell in the build container
 No `--privileged` flag and no home-directory mount: the container sees only these folders.
 
 *You should see* a prompt like `you@colima-qnx:~$`, and `uname -m` prints `x86_64` (Rosetta at work).
+
+![The Mac reports arm64, the build container reports x86_64 and Ubuntu 22.04](images/01-container.png)
 
 ## 3. Install QNX SDP 8.0 with the command-line Software Center
 
@@ -158,6 +162,8 @@ file hello_msg                              # ELF 64-bit ... interpreter /usr/li
 It takes under a second. `ldqnx-64.so.2` in the `file` output is the QNX dynamic linker: the binary
 is for QNX, not for Linux. For a Raspberry Pi 5 use `-Vgcc_ntoaarch64le` instead.
 
+![qcc -V lists the QNX targets; the program compiles in 0.7 s into a binary for the QNX dynamic linker](images/02-qcc.png)
+
 You can now stop the build container to give its memory to QEMU: `docker stop qnx-build; colima stop qnx`.
 
 ## 5. Boot QNX 8.0 on the Mac with QEMU
@@ -181,10 +187,16 @@ qemu-system-x86_64 -snapshot -cpu max -smp 4 -m 4G -accel tcg,thread=multi \
   target, including SSH keys, is gone at the next boot.
 * Port 2222 on the Mac is forwarded to the guest's SSH server.
 
-The console shows the boot log in the terminal. On the M5 it took about 30 seconds; the boot is
-done when the log stops after a line like `Process count:28`. SSH answers a few seconds later (if
+The console shows the boot log in the terminal. On the M5 it took 25 to 30 seconds; the boot is
+done when the log stops after a line like `Process count:27`. SSH answers a few seconds later (if
 you get `Connection refused` or a reset right after boot, sshd is not up yet: try again). To quit
 QEMU from that terminal, type `Ctrl-a` then `x`.
+
+The errors about `/dev/screen` are expected: with `-display none` there is no graphics device, so
+the image skips its graphical demo launcher. Everything this tutorial needs (the shell, SSH,
+message passing) does not use it.
+
+![End of the QNX 8.0 boot log in QEMU: the /dev/screen messages are harmless, the boot ends at Process count](images/03-boot.png)
 
 ## 6. Copy, run, become root
 
@@ -211,6 +223,8 @@ reply: server (pid 4616218, tid 1) got: bye
 Programs that create resource managers or change other processes' priorities need root:
 `ssh -p 2222 qnxuser@127.0.0.1 'sudo -n id'` prints `uid=0(root)`. These demo credentials are for a
 local, disposable target only.
+
+![scp and ssh to the QNX target: the message-passing program prints its replies, sudo gives root](images/04-run.png)
 
 ## 7. Going further: CMake and real projects
 
@@ -244,6 +258,7 @@ real-time processes: [antiTOUT for QNX](https://github.com/LeDenti/antitout-qnx)
 | downloads refused after login | licence key not activated | `-addLicenseKey <key>`; `-syncLicenseKeys` alone is not enough |
 | `images/qemu/qemu/output` missing | the Quick Start archives are not unpacked | `sh unpack_qemu_image.sh` in `~/qnx800/images/qemu` |
 | `ssh` says the host identification changed | fresh guest after `-snapshot` | `ssh-keygen -R '[127.0.0.1]:2222'` |
+| `/dev/screen check failed` during boot | no graphics device with `-display none` | harmless: the shell and SSH do not need it |
 | `Connection refused` on port 2222 | QEMU is listening, sshd in the guest is not up yet | wait a few seconds, retry |
 | your SSH key or files disappeared | `-snapshot` | copy them again after each boot, or drop `-snapshot` on a copy of the image |
 | deadline alarms in your real-time code under QEMU | full software emulation stalls the guest | test timing on hardware |
