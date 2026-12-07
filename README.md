@@ -25,6 +25,9 @@ the QNX Quick Start image, send-receive-reply between two threads, then between 
 with `name_attach` and `name_open`.
 **What you'll need:** an Apple Silicon Mac with 16 GB of memory, Homebrew, a free myQNX account.
 
+**Video walkthrough (2 min 12 s):** [youtu.be/nJddvQj9jGM](https://youtu.be/nJddvQj9jGM), every step with
+the real terminal output (synthetic narration).
+
 At the end, the target prints:
 
 ```
